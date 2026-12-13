@@ -2152,58 +2152,127 @@ def Fe_WPL(cf, ds):
     pfp_utils.CreateVariable(ds, variable)
     return
 
-def FhvtoFh(cf, ds, Tv_in = "Tv_SONIC_Av"):
-    '''
-    Convert the virtual heat flux to the sensible heat flux.
-    USEAGE:
-     pfp_ts.FhvtoFh(cf, ds)
+def OP_IRGA_SpectroscopicCorrection(cf, ds3):
+    return
+
+def wTv_to_wT(cf, ds, Tv_in="Tv_SONIC_Av", wTv_in="wT"):
+    """
+    Convert the sonic virtual kinematic heat flux (wTv) to the true
+    sensible kinematic heat flux (wT) using Schotanus et al. (1983).
+    USAGE:
+     pfp_ts.wTv_to_wT(cf, ds)
     INPUT:
-     All inputs are read from the data structure.
+     All inputs are read from the data structure:
+       - wTv_in (default 'wTv', or 'wT' if overwriting raw sonic covariance): m.K/s
+       - Tv_in (default 'Tv_SONIC_Av'): degC
+       - wA: rotated, frequency-corrected water vapour covariance, g/m^2/s
+       - SH: specific humidity, kg/kg
+       - rhom: moist air density, kg/m^3
     OUTPUT:
-     All outputs are written to the data structure.
-    '''
-    logger.info(" Converting virtual Fhv to Fh")
+     Writes 'wT' and 'wT_PFP' (m.K/s) to the data structure.
+    """
+    logger.info(" Converting virtual wTv to wT")
     nRecs = int(ds.root["Attributes"]["nc_nrecs"])
-    zeros = numpy.zeros(nRecs,dtype=numpy.int32)
-    ones = numpy.ones(nRecs,dtype=numpy.int32)
+    zeros = numpy.zeros(nRecs, dtype=numpy.int32)
+    ones = numpy.ones(nRecs, dtype=numpy.int32)
+
     # get the input series
-    Fhv = pfp_utils.GetVariable(ds, "Fhv")              # get the virtual heat flux
-    Tv = pfp_utils.GetVariable(ds, Tv_in)               # get the virtual temperature, C
+    wTv = pfp_utils.GetVariable(ds, wTv_in)             # virtual kinematic heat flux, m.K/s
+    Tv = pfp_utils.GetVariable(ds, Tv_in)               # virtual temperature, C
     Tv["Data"] = Tv["Data"] + c.C2K                     # convert from C to K
-    wA = pfp_utils.GetVariable(ds, "wA")                # get the wA covariance, g/m^2/s
-    wA["Data"] = wA["Data"] * c.g2kg                    # convert from g/m^2/s to kg/m2/s
-    SH = pfp_utils.GetVariable(ds, "SH")                # get the specific humidity, kg/kg
-    wT = pfp_utils.GetVariable(ds, "wT")                # get the wT covariance, m.K/s
-    # get the utility series
-    RhoCp = pfp_utils.GetVariable(ds, "RhoCp")          # get rho*Cp
-    rhom = pfp_utils.GetVariable(ds, "rhom")            # get the moist air density, kg/m3
-    # define local constants
-    alpha = 0.51
-    # do the conversion
-    t1 = RhoCp["Data"]*alpha*Tv["Data"]*wA["Data"]/rhom["Data"]
-    t2 = RhoCp["Data"]*alpha*SH["Data"]*wT["Data"]
-    Fh = Fhv["Data"] - t1 - t2
-    # put the calculated sensible heat flux into the data structure
-    attr = {"long_name": "Sensible heat flux", "units": "W/m^2",
-            "standard_name": "surface_upward_sensible_heat_flux",
-            "statistic_type": "average"}
+    wA = pfp_utils.GetVariable(ds, "wA")                # wA covariance, g/m^2/s
+    wA["Data"] = wA["Data"] * c.g2kg                    # convert from g/m^2/s to kg/m^2/s
+    SH = pfp_utils.GetVariable(ds, "SH")                # specific humidity, kg/kg
+    rhom = pfp_utils.GetVariable(ds, "rhom")            # moist air density, kg/m^3
+
+    # do the kinematic conversion (FhvtoFh divided through by RhoCp)
+    t1 = c.alpha * Tv["Data"] * wA["Data"] / rhom["Data"]
+    t2 = c.alpha * SH["Data"] * wTv["Data"]
+    wT = wTv["Data"] - t1 - t2
+
+    # put the calculated kinematic sensible heat flux into the data structure
+    attr = {
+        "long_name": "Kinematic sensible heat flux",
+        "units": "m.K/s",
+        "statistic_type": "average",
+    }
     for item in ["instrument", "height"]:
-        if item in wT["Attr"]:
-            attr[item] = wT["Attr"][item]
-    flag = numpy.where(numpy.ma.getmaskarray(Fh) == True, ones, zeros)
-    pfp_utils.CreateVariable(ds, {"Label": "Fh", "Data": Fh, "Flag": flag, "Attr": attr})
-    pfp_utils.CreateVariable(ds, {"Label": "Fh_PFP", "Data": Fh, "Flag": flag, "Attr": attr})
+        if item in wTv["Attr"]:
+            attr[item] = wTv["Attr"][item]
+
+    flag = numpy.where(numpy.ma.getmaskarray(wT) == True, ones, zeros)
+    pfp_utils.CreateVariable(ds, {"Label": "wT", "Data": wT, "Flag": flag, "Attr": attr})
+    pfp_utils.CreateVariable(ds, {"Label": "wT_PFP", "Data": wT, "Flag": flag, "Attr": attr})
+
     if pfp_utils.get_optionskeyaslogical(cf, "UseFhvforFh"):
-        nok_before = (ds.root["Variables"]["Fh"]["Data"] != c.missing_value).sum()
-        ReplaceWhereMissing(ds.root["Variables"]['Fh'], ds.root["Variables"]['Fh'], ds.root["Variables"]['Fhv'], FlagValue=20)
-        nok_after = (ds.root["Variables"]["Fh"]["Data"] != c.missing_value).sum()
+        nok_before = (ds.root["Variables"]["wT"]["Data"] != c.missing_value).sum()
+        ReplaceWhereMissing(
+            ds.root["Variables"]["wT"],
+            ds.root["Variables"]["wT"],
+            ds.root["Variables"][wTv_in],
+            FlagValue=20,
+        )
+        nok_after = (ds.root["Variables"]["wT"]["Data"] != c.missing_value).sum()
         percent_replaced = numpy.rint(100 * (nok_after - nok_before) / nRecs)
-        msg = "  " + str(percent_replaced) + "% of Fh values replaced with Fhv"
+        msg = "  " + str(percent_replaced) + "% of wT values replaced with " + wTv_in
         if percent_replaced < 10:
             logger.info(msg)
         else:
             logger.warning(msg)
     return
+
+#def FhvtoFh(cf, ds, Tv_in = "Tv_SONIC_Av"):
+    #'''
+    #Convert the virtual heat flux to the sensible heat flux.
+    #USEAGE:
+     #pfp_ts.FhvtoFh(cf, ds)
+    #INPUT:
+     #All inputs are read from the data structure.
+    #OUTPUT:
+     #All outputs are written to the data structure.
+    #'''
+    #logger.info(" Converting virtual Fhv to Fh")
+    #nRecs = int(ds.root["Attributes"]["nc_nrecs"])
+    #zeros = numpy.zeros(nRecs,dtype=numpy.int32)
+    #ones = numpy.ones(nRecs,dtype=numpy.int32)
+    ## get the input series
+    #Fhv = pfp_utils.GetVariable(ds, "Fhv")              # get the virtual heat flux
+    #Tv = pfp_utils.GetVariable(ds, Tv_in)               # get the virtual temperature, C
+    #Tv["Data"] = Tv["Data"] + c.C2K                     # convert from C to K
+    #wA = pfp_utils.GetVariable(ds, "wA")                # get the wA covariance, g/m^2/s
+    #wA["Data"] = wA["Data"] * c.g2kg                    # convert from g/m^2/s to kg/m2/s
+    #SH = pfp_utils.GetVariable(ds, "SH")                # get the specific humidity, kg/kg
+    #wT = pfp_utils.GetVariable(ds, "wT")                # get the wT covariance, m.K/s
+    ## get the utility series
+    #RhoCp = pfp_utils.GetVariable(ds, "RhoCp")          # get rho*Cp
+    #rhom = pfp_utils.GetVariable(ds, "rhom")            # get the moist air density, kg/m3
+    ## define local constants
+    #alpha = 0.51
+    ## do the conversion
+    #t1 = RhoCp["Data"]*alpha*Tv["Data"]*wA["Data"]/rhom["Data"]
+    #t2 = RhoCp["Data"]*alpha*SH["Data"]*wT["Data"]
+    #Fh = Fhv["Data"] - t1 - t2
+    ## put the calculated sensible heat flux into the data structure
+    #attr = {"long_name": "Sensible heat flux", "units": "W/m^2",
+            #"standard_name": "surface_upward_sensible_heat_flux",
+            #"statistic_type": "average"}
+    #for item in ["instrument", "height"]:
+        #if item in wT["Attr"]:
+            #attr[item] = wT["Attr"][item]
+    #flag = numpy.where(numpy.ma.getmaskarray(Fh) == True, ones, zeros)
+    #pfp_utils.CreateVariable(ds, {"Label": "Fh", "Data": Fh, "Flag": flag, "Attr": attr})
+    #pfp_utils.CreateVariable(ds, {"Label": "Fh_PFP", "Data": Fh, "Flag": flag, "Attr": attr})
+    #if pfp_utils.get_optionskeyaslogical(cf, "UseFhvforFh"):
+        #nok_before = (ds.root["Variables"]["Fh"]["Data"] != c.missing_value).sum()
+        #ReplaceWhereMissing(ds.root["Variables"]['Fh'], ds.root["Variables"]['Fh'], ds.root["Variables"]['Fhv'], FlagValue=20)
+        #nok_after = (ds.root["Variables"]["Fh"]["Data"] != c.missing_value).sum()
+        #percent_replaced = numpy.rint(100 * (nok_after - nok_before) / nRecs)
+        #msg = "  " + str(percent_replaced) + "% of Fh values replaced with Fhv"
+        #if percent_replaced < 10:
+            #logger.info(msg)
+        #else:
+            #logger.warning(msg)
+    #return
 
 def get_averages(Data):
     """

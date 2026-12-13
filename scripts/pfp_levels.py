@@ -140,17 +140,15 @@ def l3qc(cf, ds2):
         pfp_ts.CoordRotation2D(cf, ds3, l3_info)
         # do the Massman frequency attenuation correction
         pfp_ts.MassmanStandard(cf, ds3)
+        # convert sonic virtual heat flux to sensible heat flux
+        pfp_ts.wTv_to_wT(cf, ds3)
+        # apply the spectroscopic correction for open path IRGAs
+        pfp_ts.OP_IRGA_SpectroscopicCorrection(cf, ds3)
         # calculate the fluxes
         pfp_ts.CalculateFluxes(cf, ds3)
-        # approximate wT from virtual wT using wA (ref: Campbell OPECSystem manual)
-        pfp_ts.FhvtoFh(cf, ds3)
         # correct the H2O & CO2 flux due to effects of flux on density measurements
         pfp_ts.Fe_WPL(cf, ds3)
-        if ds3.info["returncodes"]["value"] != 0:
-            return ds3
         pfp_ts.Fco2_WPL(cf, ds3)
-        if ds3.info["returncodes"]["value"] != 0:
-            return ds3
     # **************************
     # *** CO2 and Fc section ***
     # **************************

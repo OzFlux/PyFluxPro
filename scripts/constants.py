@@ -1,3 +1,4 @@
+alpha = 0.51   # Schotanus et al., 1983, convert wTv to wT
 beta = 5       # "beta" value in adiabatic correction to wind profile
 Cd = 840.0     # heat capacity of mineral component of soil, J/kg/K
 Co = 1920.0    # heat capacity of organic component of soil, J/kg/K
