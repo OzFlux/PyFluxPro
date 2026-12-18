@@ -2328,7 +2328,7 @@ def _get_irga_types(ds, wC, nRecs):
             canonical_model, is_open_path = _validate_history_model(entry.get("model", ""))
             t_start = _parse_dt(entry.get("installed"), datetime.datetime.min)
             t_end = _parse_dt(entry.get("removed"), datetime.datetime.max)
-            mask = (dt_series >= t_start) & (dt_series < t_end)
+            mask = (dt_series >= t_start) & (dt_series <= t_end)
             if is_open_path:
                 irga_types[mask] = _normalize_li7500_type(canonical_model)
             else:
@@ -2355,174 +2355,437 @@ def _get_irga_types(ds, wC, nRecs):
 
     return irga_types
 
-def OP_IRGA_SpectroscopicCorrection(cf, ds3, l3_info, CO2_in="CO2", wC_in="wC", wT_in="wT"):
-    """
-    Apply the Hupp et al. (2026) spectroscopic temperature correction to
-    rotated, frequency-corrected open-path LI-7500 family CO2 kinematic
-    covariance (wC) prior to physical flux calculation and WPL correction:
+def OP_IRGA_SpectroscopicCorrection(
+        cf, ds3, l3_info, CO2_in="CO2", flux_in="wC", heat_in="wT"
+    ):
+        """
+        Apply the Hupp et al. (2026) spectroscopic temperature correction to
+        open-path LI-7500 family CO2 flux or kinematic covariance prior to
+        physical flux calculation and WPL correction (L3 mode: flux_in="wC",
+        heat_in="wT") or directly to WPL-corrected CO2 flux (cleanup mode:
+        flux_in="Fco2", heat_in="Fh"):
 
-        w'c'_true = w'c'_meas + mean(c_m) * (d_beta / d_theta) * w'T'
+            w'c'_true = w'c'_meas + mean(c_m) * (d_beta / d_theta) * w'T'
 
-    where quadratic surface coefficients for beta(T, rho_c) are stored in
-    c.LI7500_SPECTROSCOPIC_COEFFS and c.LI7500RS_SPECTROSCOPIC_COEFFS
-    (scripts/constants.py).
+        where quadratic surface coefficients for beta(T, rho_c) are stored in
+        c.LI7500_SPECTROSCOPIC_COEFFS and c.LI7500RS_SPECTROSCOPIC_COEFFS
+        (scripts/constants.py).
 
-    USAGE:
-     pfp_ts.OP_IRGA_SpectroscopicCorrection(cf, ds3, l3_info)
-    INPUT:
-     cf      - control file dictionary
-     ds3     - L3 data structure (after 2D rotation, Massman frequency
-               correction, and wTvtoWT kinematic heat flux conversion)
-     l3_info - L3 processing info dictionary for intermediate series tracking
-    OUTPUT:
-     Overwrites 'wC' in ds3 with the spectroscopically corrected kinematic
-     covariance (mg/m^2/s) and registers 'wC_raw', 'beta_Hupp', and
-     'dbeta_dT_Hupp' in l3_info["RemoveIntermediateSeries"]["not_output"].
-    """
-    logger.info(" Applying Hupp et al. (2026) open-path IRGA spectroscopic correction")
-    descr_level = "description_" + ds3.root["Attributes"]["processing_level"]
-    nRecs = int(ds3.root["Attributes"]["nc_nrecs"])
-    zeros = numpy.zeros(nRecs, dtype=numpy.int32)
-    ones = numpy.ones(nRecs, dtype=numpy.int32)
+        USAGE:
+         L3 processing:
+          pfp_ts.OP_IRGA_SpectroscopicCorrection(cf, ds3, l3_info)
+         Cleanup script:
+          pfp_ts.OP_IRGA_SpectroscopicCorrection(
+              std, ds, l3_info, CO2_in="CO2", flux_in="Fco2", heat_in="Fh"
+          )
+        INPUT:
+         cf      - control file dictionary
+         ds3     - data structure containing flux, CO2, Ta, and heat flux series
+         l3_info - L3 processing info dictionary for intermediate series tracking
+         CO2_in  - CO2 concentration variable label (default "CO2")
+         flux_in - target CO2 flux/covariance variable ("wC" or "Fco2")
+         heat_in - sensible heat flux variable ("wT" or "Fh")
+        OUTPUT:
+         Overwrites flux_in in ds3 (preserving its original units) with the
+         spectroscopically corrected values and registers '{flux_in}_raw',
+         'beta_Hupp', and 'dbeta_dT_Hupp' in
+         l3_info["RemoveIntermediateSeries"]["not_output"].
+        """
+        logger.info(" Applying Hupp et al. (2026) open-path IRGA spectroscopic correction")
+        descr_level = "description_" + ds3.root["Attributes"]["processing_level"]
+        nRecs = int(ds3.root["Attributes"]["nc_nrecs"])
+        zeros = numpy.zeros(nRecs, dtype=numpy.int32)
+        ones = numpy.ones(nRecs, dtype=numpy.int32)
 
-    # Check required input variables exist
-    for req_var in [wC_in, CO2_in, wT_in, "Ta"]:
-        if req_var not in ds3.root["Variables"]:
-            logger.warning("  " + req_var + " not found in ds3; skipping spectroscopic correction")
+        # Check required target and meteorological variables exist
+        for req_var in [flux_in, CO2_in, "Ta"]:
+            if req_var not in ds3.root["Variables"]:
+                logger.warning(f"  {req_var} not found in ds3; skipping spectroscopic correction")
+                return
+
+        # Read target flux first so we can check idempotency and inspect attributes
+        flux = pfp_utils.GetVariable(ds3, flux_in)
+        if "spectroscopic_correction" in flux["Attr"]:
+            logger.info(
+                f"  {flux_in} already has spectroscopic_correction attribute; skipping"
+            )
             return
+        orig_flux_units = flux["Attr"].get("units", "mg/m^2/s")
 
-    # Read wC first so we can inspect instrument attributes and preserve wC_raw
-    wC = pfp_utils.GetVariable(ds3, wC_in)
-
-    # Resolve active IRGA types across the record
-    irga_types = _get_irga_types(ds3, wC, nRecs)
-    unique_types = [t for t in numpy.unique(irga_types) if t != ""]
-    if not unique_types:
-        return
-
-    # Map each unique IRGA type to its quadratic coefficient set
-    c0 = numpy.ma.masked_all(nRecs, dtype=float)
-    cT = numpy.ma.masked_all(nRecs, dtype=float)
-    cr = numpy.ma.masked_all(nRecs, dtype=float)
-    cTT = numpy.ma.masked_all(nRecs, dtype=float)
-    cTr = numpy.ma.masked_all(nRecs, dtype=float)
-
-    is_active = numpy.zeros(nRecs, dtype=bool)
-    applied_summary = []
-
-    for irga_type in unique_types:
-        if irga_type in ["Li-7500", "Li-7500A"]:
-            coeffs = c.LI7500_SPECTROSCOPIC_COEFFS
-        elif irga_type in ["Li-7500RS", "Li-7500DS"]:
-            coeffs = c.LI7500RS_SPECTROSCOPIC_COEFFS
+        # Resolve heat flux input: prefer heat_in, fall back to Fh if wT is absent
+        use_fh = False
+        if heat_in in ds3.root["Variables"]:
+            heat_var = pfp_utils.GetVariable(ds3, heat_in)
+            if heat_in == "Fh" or heat_var["Attr"].get("units", "") == "W/m^2":
+                use_fh = True
+        elif heat_in == "wT" and "Fh" in ds3.root["Variables"]:
+            logger.info("  wT not found; deriving kinematic heat flux from Fh")
+            heat_var = pfp_utils.GetVariable(ds3, "Fh")
+            use_fh = True
         else:
             logger.warning(
-                "  Unrecognised or non-open-path IRGA type '"
-                + irga_type
-                + "'; spectroscopic correction not applied for these records"
+                f"  Neither {heat_in} nor Fh found in ds3; skipping spectroscopic correction"
             )
-            continue
+            return
 
-        mask = irga_types == irga_type
-        c0[mask] = coeffs["c0"]
-        cT[mask] = coeffs["cT"]
-        cr[mask] = coeffs["cr"]
-        cTT[mask] = coeffs["cTT"]
-        cTr[mask] = coeffs["cTr"]
-        is_active |= mask
-        applied_summary.append(f"{int(numpy.sum(mask))} {irga_type}")
+        # Resolve active IRGA types across the record
+        irga_types = _get_irga_types(ds3, flux, nRecs)
+        unique_types = [t for t in numpy.unique(irga_types) if t != ""]
+        if not unique_types:
+            logger.warning("  No IRGA types resolved; skipping spectroscopic correction")
+            return
 
-    if not numpy.any(is_active):
+        # Map each unique IRGA type to its quadratic coefficient set
+        c0 = numpy.ma.masked_all(nRecs, dtype=float)
+        cT = numpy.ma.masked_all(nRecs, dtype=float)
+        cr = numpy.ma.masked_all(nRecs, dtype=float)
+        cTT = numpy.ma.masked_all(nRecs, dtype=float)
+        cTr = numpy.ma.masked_all(nRecs, dtype=float)
+
+        is_active = numpy.zeros(nRecs, dtype=bool)
+        applied_summary = []
+
+        for irga_type in unique_types:
+            if irga_type in ["Li-7500", "Li-7500A"]:
+                coeffs = c.LI7500_SPECTROSCOPIC_COEFFS
+            elif irga_type in ["Li-7500RS", "Li-7500DS"]:
+                coeffs = c.LI7500RS_SPECTROSCOPIC_COEFFS
+            else:
+                logger.warning(
+                    f"  Unrecognised or non-open-path IRGA type '{irga_type}'; "
+                    "spectroscopic correction not applied for these records"
+                )
+                continue
+
+            mask = irga_types == irga_type
+            c0[mask] = coeffs["c0"]
+            cT[mask] = coeffs["cT"]
+            cr[mask] = coeffs["cr"]
+            cTT[mask] = coeffs["cTT"]
+            cTr[mask] = coeffs["cTr"]
+            is_active |= mask
+            applied_summary.append(f"{int(numpy.sum(mask))} {irga_type}")
+
+        if not numpy.any(is_active):
+            return
+
+        # Enforce consistent units on CO2 and Ta
+        CO2 = pfp_utils.GetVariable(ds3, CO2_in)
+        if CO2["Attr"].get("units", "") != "mg/m^3":
+            CO2 = pfp_utils.convert_units_func(ds3, CO2, "mg/m^3")
+
+        Ta = pfp_utils.GetVariable(ds3, "Ta")
+        if Ta["Attr"].get("units", "") != "degC":
+            Ta = pfp_utils.convert_units_func(ds3, Ta, "degC")
+        T_data = Ta["Data"]
+
+        # Obtain kinematic heat flux wT (m.degC/s)
+        if use_fh:
+            if "ps" not in ds3.root["Variables"]:
+                logger.warning("  ps not found in ds3; cannot derive wT from Fh; skipping")
+                return
+            ps = pfp_utils.GetVariable(ds3, "ps")
+            if ps["Attr"].get("units", "") != "kPa":
+                ps = pfp_utils.convert_units_func(ds3, ps, "kPa")
+            if heat_var["Attr"].get("units", "") != "W/m^2":
+                heat_var = pfp_utils.convert_units_func(ds3, heat_var, "W/m^2")
+            # Calculate air density (kg/m^3) and specific heat capacity (J/kg/K)
+            if "AH" in ds3.root["Variables"]:
+                AH = pfp_utils.GetVariable(ds3, "AH")
+                if AH["Attr"].get("units", "") != "g/m^3":
+                    AH = pfp_utils.convert_units_func(ds3, AH, "g/m^3")
+                rho_v = AH["Data"] / 1000.0
+                rho_d = (ps["Data"] * 1000.0 - rho_v * c.Rv * (T_data + c.C2K)) / (
+                    c.Rd * (T_data + c.C2K)
+                )
+                rho = rho_d + rho_v
+                q = rho_v / rho
+                cp = c.Cpd * (1.0 + 0.84 * q)
+            else:
+                logger.warning("  AH not found; using dry-air density and cp to derive wT from Fh")
+                rho = (ps["Data"] * 1000.0) / (c.Rd * (T_data + c.C2K))
+                cp = c.Cpd
+            wT_data = heat_var["Data"] / (rho * cp)
+        else:
+            if heat_var["Attr"].get("units", "") not in ("m.degC/s", "m.K/s"):
+                heat_var = pfp_utils.convert_units_func(ds3, heat_var, "m.degC/s")
+            wT_data = heat_var["Data"]
+
+        # Preserve un-corrected flux as {flux_in}_raw before overwriting flux_in
+        raw_label = f"{flux_in}_raw"
+        flux_raw_attr = copy.deepcopy(flux["Attr"])
+        flux_raw_attr["long_name"] = f"{flux_in} prior to spectroscopic correction"
+        pfp_utils.CreateVariable(
+            ds3,
+            {
+                "Label": raw_label,
+                "Data": flux["Data"].copy(),
+                "Flag": flux["Flag"].copy(),
+                "Attr": flux_raw_attr,
+            },
+        )
+
+        # Convert CO2 mass density (mg/m^3) to molar density (mmol/m^3) for Fig. 5 polynomial
+        rho_c_mmol = CO2["Data"] / (c.Mco2 * 1000.0)
+
+        # Evaluate dimensionless relative response beta and partial derivative d(beta)/dT (1/degC)
+        beta_Hupp = (
+            c0
+            + cT * T_data
+            + cr * rho_c_mmol
+            + cTT * (T_data ** 2)
+            + cTr * (T_data * rho_c_mmol)
+        )
+        dbeta_dT_Hupp = cT + 2.0 * cTT * T_data + cTr * rho_c_mmol
+
+        # Equation 5 correction in kinematic mass-flux units:
+        #   delta_wC [mg/m^2/s] = CO2 [mg/m^3] * dbeta_dT [1/degC] * wT [m.degC/s]
+        delta_wC = CO2["Data"] * dbeta_dT_Hupp * wT_data
+
+        # Convert delta_wC to match the original units of flux_in
+        if orig_flux_units == "mg/m^2/s":
+            delta_flux = delta_wC
+        elif orig_flux_units == "umol/m^2/s":
+            delta_flux = delta_wC / c.Mco2
+        else:
+            tmp_var = {"Label": "_tmp_delta", "Data": delta_wC, "Flag": zeros, "Attr": {"units": "mg/m^2/s"}}
+            tmp_var = pfp_utils.convert_units_func(ds3, tmp_var, orig_flux_units)
+            delta_flux = tmp_var["Data"]
+
+        # Apply correction only on records with an active supported sensor
+        flux_corr = flux["Data"].copy()
+        valid_corr = (
+            is_active
+            & (~numpy.ma.getmaskarray(delta_flux))
+            & (~numpy.ma.getmaskarray(flux["Data"]))
+        )
+        flux_corr[valid_corr] = flux["Data"][valid_corr] + delta_flux[valid_corr]
+
+        # Flag records where flux was valid on a supported IRGA but correction inputs were missing
+        flux_flag = flux["Flag"].copy()
+        missing_corr_inputs = (
+            is_active
+            & (~numpy.ma.getmaskarray(flux["Data"]))
+            & numpy.ma.getmaskarray(delta_flux)
+        )
+        flux_corr = numpy.ma.masked_where(
+            missing_corr_inputs | numpy.ma.getmaskarray(flux_corr), flux_corr
+        )
+        flux_flag[missing_corr_inputs] = 21
+
+        # Write corrected flux back to ds3
+        summary_str = ", ".join(applied_summary)
+        flux_attr = copy.deepcopy(flux["Attr"])
+        flux_attr["spectroscopic_correction"] = "Hupp et al. (2026) Fig. 5"
+        pfp_utils.append_to_attribute(
+            flux_attr, {descr_level: f"Hupp et al. (2026) spectroscopic correction applied ({summary_str})"}
+        )
+        pfp_utils.CreateVariable(
+            ds3,
+            {"Label": flux_in, "Data": flux_corr, "Flag": flux_flag, "Attr": flux_attr},
+        )
+
+        # Write diagnostic series beta_Hupp and dbeta_dT_Hupp
+        beta_flag = numpy.where(numpy.ma.getmaskarray(beta_Hupp), ones, zeros)
+        beta_attr = {
+            "long_name": "IRGA relative response factor (Hupp et al., 2026)",
+            "units": "1",
+            "statistic_type": "average",
+        }
+        pfp_utils.CreateVariable(
+            ds3,
+            {"Label": "beta_Hupp", "Data": beta_Hupp, "Flag": beta_flag, "Attr": beta_attr},
+        )
+
+        dbeta_flag = numpy.where(numpy.ma.getmaskarray(dbeta_dT_Hupp), ones, zeros)
+        dbeta_attr = {
+            "long_name": "IRGA relative response temperature derivative (Hupp et al., 2026)",
+            "units": "1/degC",
+            "statistic_type": "average",
+        }
+        pfp_utils.CreateVariable(
+            ds3,
+            {"Label": "dbeta_dT_Hupp", "Data": dbeta_dT_Hupp, "Flag": dbeta_flag, "Attr": dbeta_attr},
+        )
+
+        # Register intermediate variables for removal unless KeepIntermediateSeries is True
+        if "RemoveIntermediateSeries" not in l3_info:
+            l3_info["RemoveIntermediateSeries"] = {}
+        if "not_output" not in l3_info["RemoveIntermediateSeries"]:
+            l3_info["RemoveIntermediateSeries"]["not_output"] = []
+        for diag_var in [raw_label, "beta_Hupp", "dbeta_dT_Hupp"]:
+            if diag_var not in l3_info["RemoveIntermediateSeries"]["not_output"]:
+                l3_info["RemoveIntermediateSeries"]["not_output"].append(diag_var)
         return
 
-    # Enforce consistent units on all input series
-    if wC["Attr"].get("units", "") != "mg/m^2/s":
-        wC = pfp_utils.convert_units_func(ds3, wC, "mg/m^2/s")
+#def OP_IRGA_SpectroscopicCorrection(cf, ds3, l3_info, CO2_in="CO2", wC_in="wC", wT_in="wT"):
+    #"""
+    #Apply the Hupp et al. (2026) spectroscopic temperature correction to
+    #rotated, frequency-corrected open-path LI-7500 family CO2 kinematic
+    #covariance (wC) prior to physical flux calculation and WPL correction:
 
-    CO2 = pfp_utils.GetVariable(ds3, CO2_in)
-    if CO2["Attr"].get("units", "") != "mg/m^3":
-        CO2 = pfp_utils.convert_units_func(ds3, CO2, "mg/m^3")
+        #w'c'_true = w'c'_meas + mean(c_m) * (d_beta / d_theta) * w'T'
 
-    wT = pfp_utils.GetVariable(ds3, wT_in)
-    if wT["Attr"].get("units", "") not in ("m.degC/s", "m.K/s"):
-        wT = pfp_utils.convert_units_func(ds3, wT, "m.degC/s")
+    #where quadratic surface coefficients for beta(T, rho_c) are stored in
+    #c.LI7500_SPECTROSCOPIC_COEFFS and c.LI7500RS_SPECTROSCOPIC_COEFFS
+    #(scripts/constants.py).
 
-    Ta = pfp_utils.GetVariable(ds3, "Ta")
-    if Ta["Attr"].get("units", "") != "degC":
-        Ta = pfp_utils.convert_units_func(ds3, Ta, "degC")
+    #USAGE:
+     #pfp_ts.OP_IRGA_SpectroscopicCorrection(cf, ds3, l3_info)
+    #INPUT:
+     #cf      - control file dictionary
+     #ds3     - L3 data structure (after 2D rotation, Massman frequency
+               #correction, and wTvtoWT kinematic heat flux conversion)
+     #l3_info - L3 processing info dictionary for intermediate series tracking
+    #OUTPUT:
+     #Overwrites 'wC' in ds3 with the spectroscopically corrected kinematic
+     #covariance (mg/m^2/s) and registers 'wC_raw', 'beta_Hupp', and
+     #'dbeta_dT_Hupp' in l3_info["RemoveIntermediateSeries"]["not_output"].
+    #"""
+    #logger.info(" Applying Hupp et al. (2026) open-path IRGA spectroscopic correction")
+    #descr_level = "description_" + ds3.root["Attributes"]["processing_level"]
+    #nRecs = int(ds3.root["Attributes"]["nc_nrecs"])
+    #zeros = numpy.zeros(nRecs, dtype=numpy.int32)
+    #ones = numpy.ones(nRecs, dtype=numpy.int32)
 
-    # Preserve un-corrected wC as wC_raw before overwriting wC
-    wC_raw_attr = copy.deepcopy(wC["Attr"])
-    wC_raw_attr["long_name"] = "Kinematic CO2 flux prior to spectroscopic correction"
-    pfp_utils.CreateVariable(
-        ds3,
-        {"Label": "wC_raw", "Data": wC["Data"].copy(), "Flag": wC["Flag"].copy(), "Attr": wC_raw_attr},
-    )
+    ## Check required input variables exist
+    #for req_var in [wC_in, CO2_in, wT_in, "Ta"]:
+        #if req_var not in ds3.root["Variables"]:
+            #logger.warning("  " + req_var + " not found in ds3; skipping spectroscopic correction")
+            #return
 
-    # Convert CO2 mass density (mg/m^3) to molar density (mmol/m^3) for Fig. 5 polynomial
-    rho_c_mmol = CO2["Data"] / (c.Mco2 * 1000)
-    T_data = Ta["Data"]
+    ## Read wC first so we can inspect instrument attributes and preserve wC_raw
+    #wC = pfp_utils.GetVariable(ds3, wC_in)
 
-    # Evaluate dimensionless relative response beta and partial derivative d(beta)/dT (1/degC)
-    beta_Hupp = c0 + cT * T_data + cr * rho_c_mmol + cTT * (T_data ** 2) + cTr * (T_data * rho_c_mmol)
-    dbeta_dT_Hupp = cT + 2.0 * cTT * T_data + cTr * rho_c_mmol
+    ## Resolve active IRGA types across the record
+    #irga_types = _get_irga_types(ds3, wC, nRecs)
+    #unique_types = [t for t in numpy.unique(irga_types) if t != ""]
+    #if not unique_types:
+        #return
 
-    # Equation 5 correction in kinematic mass-flux units:
-    #   delta_wC [mg/m^2/s] = CO2 [mg/m^3] * dbeta_dT [1/degC] * wT [m.degC/s]
-    delta_wC = CO2["Data"] * dbeta_dT_Hupp * wT["Data"]
+    ## Map each unique IRGA type to its quadratic coefficient set
+    #c0 = numpy.ma.masked_all(nRecs, dtype=float)
+    #cT = numpy.ma.masked_all(nRecs, dtype=float)
+    #cr = numpy.ma.masked_all(nRecs, dtype=float)
+    #cTT = numpy.ma.masked_all(nRecs, dtype=float)
+    #cTr = numpy.ma.masked_all(nRecs, dtype=float)
 
-    # Apply correction only on records with an active supported sensor
-    wC_corr = wC["Data"].copy()
-    valid_corr = is_active & (~numpy.ma.getmaskarray(delta_wC)) & (~numpy.ma.getmaskarray(wC["Data"]))
-    wC_corr[valid_corr] = wC["Data"][valid_corr] + delta_wC[valid_corr]
+    #is_active = numpy.zeros(nRecs, dtype=bool)
+    #applied_summary = []
 
-    # Flag records where wC was valid on a supported IRGA but correction inputs were missing
-    wC_flag = wC["Flag"].copy()
-    missing_corr_inputs = is_active & (~numpy.ma.getmaskarray(wC["Data"])) & numpy.ma.getmaskarray(delta_wC)
-    wC_corr = numpy.ma.masked_where(missing_corr_inputs | numpy.ma.getmaskarray(wC_corr), wC_corr)
-    wC_flag[missing_corr_inputs] = 21
+    #for irga_type in unique_types:
+        #if irga_type in ["Li-7500", "Li-7500A"]:
+            #coeffs = c.LI7500_SPECTROSCOPIC_COEFFS
+        #elif irga_type in ["Li-7500RS", "Li-7500DS"]:
+            #coeffs = c.LI7500RS_SPECTROSCOPIC_COEFFS
+        #else:
+            #logger.warning(
+                #"  Unrecognised or non-open-path IRGA type '"
+                #+ irga_type
+                #+ "'; spectroscopic correction not applied for these records"
+            #)
+            #continue
 
-    # Write corrected wC back to ds3
-    wC_attr = copy.deepcopy(wC["Attr"])
-    wC_attr["spectroscopic_correction"] = "Hupp et al. (2026) Fig. 5"
-    pfp_utils.append_to_attribute(wC_attr, {descr_level: "f{irga_type} spectroscopic correction applied"})
-    pfp_utils.CreateVariable(
-        ds3,
-        {"Label": wC_in, "Data": wC_corr, "Flag": wC_flag, "Attr": wC_attr},
-    )
+        #mask = irga_types == irga_type
+        #c0[mask] = coeffs["c0"]
+        #cT[mask] = coeffs["cT"]
+        #cr[mask] = coeffs["cr"]
+        #cTT[mask] = coeffs["cTT"]
+        #cTr[mask] = coeffs["cTr"]
+        #is_active |= mask
+        #applied_summary.append(f"{int(numpy.sum(mask))} {irga_type}")
 
-    # Write diagnostic series beta_Hupp and dbeta_dT_Hupp
-    beta_flag = numpy.where(numpy.ma.getmaskarray(beta_Hupp), ones, zeros)
-    beta_attr = {
-        "long_name": "IRGA relative response factor (Hupp et al., 2026)",
-        "units": "1",
-        "statistic_type": "average",
-    }
-    pfp_utils.CreateVariable(
-        ds3,
-        {"Label": "beta_Hupp", "Data": beta_Hupp, "Flag": beta_flag, "Attr": beta_attr},
-    )
+    #if not numpy.any(is_active):
+        #return
 
-    dbeta_flag = numpy.where(numpy.ma.getmaskarray(dbeta_dT_Hupp), ones, zeros)
-    dbeta_attr = {
-        "long_name": "IRGA relative response temperature derivative (Hupp et al., 2026)",
-        "units": "1/degC",
-        "statistic_type": "average",
-    }
-    pfp_utils.CreateVariable(
-        ds3,
-        {"Label": "dbeta_dT_Hupp", "Data": dbeta_dT_Hupp, "Flag": dbeta_flag, "Attr": dbeta_attr},
-    )
+    ## Enforce consistent units on all input series
+    #if wC["Attr"].get("units", "") != "mg/m^2/s":
+        #wC = pfp_utils.convert_units_func(ds3, wC, "mg/m^2/s")
 
-    # Register intermediate variables for removal unless KeepIntermediateSeries is True
-    if "RemoveIntermediateSeries" not in l3_info:
-        l3_info["RemoveIntermediateSeries"] = {}
-    if "not_output" not in l3_info["RemoveIntermediateSeries"]:
-        l3_info["RemoveIntermediateSeries"]["not_output"] = []
-    for diag_var in ["wC_raw", "beta_Hupp", "dbeta_dT_Hupp"]:
-        if diag_var not in l3_info["RemoveIntermediateSeries"]["not_output"]:
-            l3_info["RemoveIntermediateSeries"]["not_output"].append(diag_var)
-    return
+    #CO2 = pfp_utils.GetVariable(ds3, CO2_in)
+    #if CO2["Attr"].get("units", "") != "mg/m^3":
+        #CO2 = pfp_utils.convert_units_func(ds3, CO2, "mg/m^3")
+
+    #wT = pfp_utils.GetVariable(ds3, wT_in)
+    #if wT["Attr"].get("units", "") not in ("m.degC/s", "m.K/s"):
+        #wT = pfp_utils.convert_units_func(ds3, wT, "m.degC/s")
+
+    #Ta = pfp_utils.GetVariable(ds3, "Ta")
+    #if Ta["Attr"].get("units", "") != "degC":
+        #Ta = pfp_utils.convert_units_func(ds3, Ta, "degC")
+
+    ## Preserve un-corrected wC as wC_raw before overwriting wC
+    #wC_raw_attr = copy.deepcopy(wC["Attr"])
+    #wC_raw_attr["long_name"] = "Kinematic CO2 flux prior to spectroscopic correction"
+    #pfp_utils.CreateVariable(
+        #ds3,
+        #{"Label": "wC_raw", "Data": wC["Data"].copy(), "Flag": wC["Flag"].copy(), "Attr": wC_raw_attr},
+    #)
+
+    ## Convert CO2 mass density (mg/m^3) to molar density (mmol/m^3) for Fig. 5 polynomial
+    #rho_c_mmol = CO2["Data"] / (c.Mco2 * 1000)
+    #T_data = Ta["Data"]
+
+    ## Evaluate dimensionless relative response beta and partial derivative d(beta)/dT (1/degC)
+    #beta_Hupp = c0 + cT * T_data + cr * rho_c_mmol + cTT * (T_data ** 2) + cTr * (T_data * rho_c_mmol)
+    #dbeta_dT_Hupp = cT + 2.0 * cTT * T_data + cTr * rho_c_mmol
+
+    ## Equation 5 correction in kinematic mass-flux units:
+    ##   delta_wC [mg/m^2/s] = CO2 [mg/m^3] * dbeta_dT [1/degC] * wT [m.degC/s]
+    #delta_wC = CO2["Data"] * dbeta_dT_Hupp * wT["Data"]
+
+    ## Apply correction only on records with an active supported sensor
+    #wC_corr = wC["Data"].copy()
+    #valid_corr = is_active & (~numpy.ma.getmaskarray(delta_wC)) & (~numpy.ma.getmaskarray(wC["Data"]))
+    #wC_corr[valid_corr] = wC["Data"][valid_corr] + delta_wC[valid_corr]
+
+    ## Flag records where wC was valid on a supported IRGA but correction inputs were missing
+    #wC_flag = wC["Flag"].copy()
+    #missing_corr_inputs = is_active & (~numpy.ma.getmaskarray(wC["Data"])) & numpy.ma.getmaskarray(delta_wC)
+    #wC_corr = numpy.ma.masked_where(missing_corr_inputs | numpy.ma.getmaskarray(wC_corr), wC_corr)
+    #wC_flag[missing_corr_inputs] = 21
+
+    ## Write corrected wC back to ds3
+    #wC_attr = copy.deepcopy(wC["Attr"])
+    #wC_attr["spectroscopic_correction"] = "Hupp et al. (2026) Fig. 5"
+    #pfp_utils.append_to_attribute(wC_attr, {descr_level: "f{irga_type} spectroscopic correction applied"})
+    #pfp_utils.CreateVariable(
+        #ds3,
+        #{"Label": wC_in, "Data": wC_corr, "Flag": wC_flag, "Attr": wC_attr},
+    #)
+
+    ## Write diagnostic series beta_Hupp and dbeta_dT_Hupp
+    #beta_flag = numpy.where(numpy.ma.getmaskarray(beta_Hupp), ones, zeros)
+    #beta_attr = {
+        #"long_name": "IRGA relative response factor (Hupp et al., 2026)",
+        #"units": "1",
+        #"statistic_type": "average",
+    #}
+    #pfp_utils.CreateVariable(
+        #ds3,
+        #{"Label": "beta_Hupp", "Data": beta_Hupp, "Flag": beta_flag, "Attr": beta_attr},
+    #)
+
+    #dbeta_flag = numpy.where(numpy.ma.getmaskarray(dbeta_dT_Hupp), ones, zeros)
+    #dbeta_attr = {
+        #"long_name": "IRGA relative response temperature derivative (Hupp et al., 2026)",
+        #"units": "1/degC",
+        #"statistic_type": "average",
+    #}
+    #pfp_utils.CreateVariable(
+        #ds3,
+        #{"Label": "dbeta_dT_Hupp", "Data": dbeta_dT_Hupp, "Flag": dbeta_flag, "Attr": dbeta_attr},
+    #)
+
+    ## Register intermediate variables for removal unless KeepIntermediateSeries is True
+    #if "RemoveIntermediateSeries" not in l3_info:
+        #l3_info["RemoveIntermediateSeries"] = {}
+    #if "not_output" not in l3_info["RemoveIntermediateSeries"]:
+        #l3_info["RemoveIntermediateSeries"]["not_output"] = []
+    #for diag_var in ["wC_raw", "beta_Hupp", "dbeta_dT_Hupp"]:
+        #if diag_var not in l3_info["RemoveIntermediateSeries"]["not_output"]:
+            #l3_info["RemoveIntermediateSeries"]["not_output"].append(diag_var)
+    #return
 
 def wTv_to_wT(cf, ds, Tv_in="Tv_SONIC_Av", wTv_in="wT"):
     """

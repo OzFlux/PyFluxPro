@@ -1,5 +1,6 @@
 # standard modules
 import copy
+import datetime
 import inspect
 import logging
 import numbers
@@ -595,6 +596,19 @@ def ParseL3ControlFile(cfg, ds):
     parse_l3_co2_height(ds, l3_info)
     # get lists of variables to be merged or averaged
     parse_l3_combine(l3_info)
+    # parse optional instrument history metadata file
+    meta_path = pfp_utils.get_keyvaluefromcf(cfg, ["Files"], "metadata_path", default="")
+    site_name = ds.root["Attributes"].get("site_name", "")
+    if meta_path:
+        valid_models = {"irga": set(c.instruments["irgas"]["open_path"])
+                              | set(c.instruments["irgas"]["closed_path"])}
+        l3_info["instrument_history"] = parse_instrument_history(meta_path, site_name,
+                                                                 valid_models=valid_models)
+        if not l3_info["instrument_history"]["status"]["ok"]:
+            l3_info["status"] = l3_info["instrument_history"]["status"]
+    else:
+        l3_info["instrument_history"] = {"status": {"value": 0, "message": "OK", "ok": True},
+                                         "irga": [], "sonic": []}
     return l3_info
 
 def parse_l3_combine(info):
@@ -630,6 +644,121 @@ def parse_l3_co2_label(info):
         info["status"]["value"] = 1
         info["status"]["message"] = msg
     return
+
+def parse_instrument_history(metadata_path, site_name,
+                             instrument_types=("irga", "sonic"),
+                             valid_models=None):
+    """
+    Purpose:
+     Parse an instrument history ConfigObj metadata file for a single site,
+     validate deployment records, cast heights to float, sort chronologically,
+     and return a JSON-serialisable dictionary.
+    Usage:
+     history = parse_instrument_history(metadata_path, site_name)
+    Returns:
+     dict with keys:
+      - "status": {"value": 0|1, "message": str, "ok": bool}
+      - "irga": list of deployment dicts (if present)
+      - "sonic": list of deployment dicts (if present)
+    Author: PRI
+    Date: December 2026
+    """
+    result = {"status": {"value": 0, "message": "OK", "ok": True}}
+    for inst_type in instrument_types:
+        result[inst_type] = []
+
+    if not metadata_path or not os.path.isfile(metadata_path):
+        msg = f"Instrument history metadata file not found: {metadata_path}"
+        result["status"] = {"value": 1, "message": msg, "ok": False}
+        return result
+
+    try:
+        meta_cfg = ConfigObj(metadata_path)
+    except Exception as e:
+        msg = f"Failed to read instrument history file {metadata_path}: {e}"
+        result["status"] = {"value": 1, "message": msg, "ok": False}
+        return result
+
+    if site_name not in meta_cfg:
+        msg = f"Site '{site_name}' not found in instrument history file: {metadata_path}"
+        result["status"] = {"value": 1, "message": msg, "ok": False}
+        return result
+
+    site_cfg = meta_cfg[site_name]
+    dt_fmt = "%Y-%m-%d %H:%M:%S"
+
+    for inst_type in instrument_types:
+        if inst_type not in site_cfg:
+            continue
+
+        entries = []
+        for key, item in site_cfg[inst_type].items():
+            installed_str = str(item.get("installed", "")).strip()
+            removed_str = str(item.get("removed", "")).strip()
+            model_str = str(item.get("model", "")).strip()
+            if valid_models and inst_type in valid_models:
+                allowed = valid_models[inst_type]
+                if model_str not in allowed:
+                    msg = (f"{site_name} [{inst_type}][{key}]: unrecognised model "
+                           f"'{model_str}' (allowed: {sorted(allowed)})")
+                    result["status"] = {"value": 1, "message": msg, "ok": False}
+                    return result
+            serial_str = str(item.get("serial", "")).strip()
+            height_str = str(item.get("height", "")).strip()
+
+            # Validate installed datetime
+            if not installed_str:
+                msg = f"{site_name} [{inst_type}][{key}]: missing 'installed' datetime"
+                result["status"] = {"value": 1, "message": msg, "ok": False}
+                return result
+            try:
+                installed_dt = datetime.datetime.strptime(installed_str, dt_fmt)
+            except ValueError:
+                msg = (f"{site_name} [{inst_type}][{key}]: invalid 'installed' "
+                       f"datetime '{installed_str}' (expected YYYY-MM-DD HH:MM:SS)")
+                result["status"] = {"value": 1, "message": msg, "ok": False}
+                return result
+
+            # Validate optional removed datetime (blank means still installed)
+            if removed_str:
+                try:
+                    removed_dt = datetime.datetime.strptime(removed_str, dt_fmt)
+                except ValueError:
+                    msg = (f"{site_name} [{inst_type}][{key}]: invalid 'removed' "
+                           f"datetime '{removed_str}' (expected YYYY-MM-DD HH:MM:SS)")
+                    result["status"] = {"value": 1, "message": msg, "ok": False}
+                    return result
+                if removed_dt < installed_dt:
+                    msg = (f"{site_name} [{inst_type}][{key}]: 'removed' ({removed_str}) "
+                           f"is earlier than 'installed' ({installed_str})")
+                    result["status"] = {"value": 1, "message": msg, "ok": False}
+                    return result
+
+            # Cast height to float if numeric, otherwise keep None / string
+            if height_str and height_str.lower() != "unknown":
+                try:
+                    height_val = float(height_str)
+                except ValueError:
+                    msg = (f"{site_name} [{inst_type}][{key}]: invalid 'height' "
+                           f"value '{height_str}'")
+                    result["status"] = {"value": 1, "message": msg, "ok": False}
+                    return result
+            else:
+                height_val = None
+
+            entries.append({
+                "installed": installed_str,
+                "removed": removed_str,
+                "model": model_str,
+                "serial": serial_str,
+                "height": height_val,
+            })
+
+        # Sort chronologically by installed timestamp
+        entries.sort(key=lambda x: datetime.datetime.strptime(x["installed"], dt_fmt))
+        result[inst_type] = entries
+
+    return result
 
 def parse_l3_co2_height(ds, info):
     """ Get the height of the CO2 measurement from various sources."""

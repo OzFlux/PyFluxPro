@@ -1,0 +1,405 @@
+[Adelaide River]
+    [[irga]]
+        [[[0]]]
+            installed = 2007-01-01 00:00:00
+            removed   = 2009-05-24 06:00:00
+            model     = Li-7500
+            serial    = unknown
+            height    = 21.0
+    [[sonic]]
+        [[[0]]]
+            installed = 2007-01-01 00:00:00
+            removed   = 2009-05-24 06:00:00
+            model     = CSAT3
+            serial    = unknown
+            height    = 21.0
+
+[Daly Pasture]
+    [[irga]]
+        [[[0]]]
+            installed = 2007-01-01 00:00:00
+            removed   = 2010-07-16 00:00:00
+            model     = Li-7500
+            serial    = unknown
+            height    = 3.0
+        [[[1]]]
+            installed = 2010-07-16 00:30:00
+            removed   = 2011-06-02 00:00:00
+            model     = Li-7500
+            serial    = LI75_1192
+            height    = 3.0
+        [[[2]]]
+            installed = 2011-06-02 00:30:00
+            removed   = 2011-12-22 00:00:00
+            model     = Li-7500
+            serial    = LI75_0863
+            height    = 3.0
+        [[[3]]]
+            installed = 2011-12-22 00:30:00
+            removed   = 2012-03-09 00:00:00
+            model     = Li-7500
+            serial    = LI75_0165
+            height    = 3.0
+        [[[4]]]
+            installed = 2012-03-09 00:30:00
+            removed   = 2012-06-05 00:00:00
+            model     = Li-7500
+            serial    = LI75_1192
+            height    = 3.0
+        [[[5]]]
+            installed = 2012-06-05 00:30:00
+            removed   = 2013-01-30 00:00:00
+            model     = Li-7500
+            serial    = LI75_1520
+            height    = 3.0
+        [[[6]]]
+            installed = 2013-01-30 00:30:00
+            removed   = 2013-04-29 00:00:00
+            model     = Li-7500
+            serial    = LI75_0577
+            height    = 3.0
+        [[[7]]]
+            installed = 2013-04-29 00:30:00
+            removed   = 2013-09-09 00:00:00
+            model     = Li-7500
+            serial    = LI75_1567
+            height    = 3.0
+    [[sonic]]
+        [[[0]]]
+            installed = 2007-01-01 00:00:00
+            removed   = 2013-09-08 13:30:00
+            model     = CSAT3
+            serial    = unknown
+            height    = 3.0
+
+[Daly Uncleared]
+    [[irga]]
+        [[[0]]]
+            installed = 2007-02-19 16:00:00
+            removed   = 2009-11-20 00:00:00
+            model     = Li-7500
+            serial    = unknown
+            height    = 21.0
+        [[[1]]]
+            installed = 2009-11-20 00:30:00
+            removed   = 2010-07-15 00:00:00
+            model     = Li-7500
+            serial    = LI75_1192
+            height    = 21.0
+        [[[2]]]
+            installed = 2010-07-15 00:30:00
+            removed   = 2010-11-18 00:00:00
+            model     = Li-7500
+            serial    = unknown
+            height    = 21.0
+        [[[3]]]
+            installed = 2010-11-18 00:30:00
+            removed   = 2011-04-07 00:00:00
+            model     = Li-7500
+            serial    = LI75_0165
+            height    = 21.0
+        [[[4]]]
+            installed = 2011-04-07 00:30:00
+            removed   = 2011-12-22 00:00:00
+            model     = Li-7500
+            serial    = LI75_1520
+            height    = 21.0
+        [[[5]]]
+            installed = 2011-12-22 00:30:00
+            removed   = 2013-09-18 00:00:00
+            model     = Li-7500
+            serial    = LI75_0295
+            height    = 21.0
+        [[[6]]]
+            installed = 2013-09-18 00:30:00
+            removed   = 2015-01-14 00:00:00
+            model     = Li-7500
+            serial    = LI75_0577
+            height    = 21.0
+        [[[7]]]
+            installed = 2015-01-14 00:30:00
+            removed   = 2019-04-15 00:00:00
+            model     = Li-7500
+            serial    = LI75_0576
+            height    = 21.0
+        [[[8]]]
+            installed = 2019-04-15 00:30:00
+            removed   =
+            model     = Li-7500RS
+            serial    = LI75RS_3019
+            height    = 21.0
+    [[sonic]]
+        [[[0]]]
+            installed = 2007-02-19 16:00:00
+            removed   =
+            model     = CSAT3
+            serial    = unknown
+            height    = 21.0
+
+[Dry River]
+    [[irga]]
+        [[[0]]]
+            installed = 2009-09-29 00:00:00
+            removed   = 2009-10-25 00:00:00
+            model     = Li-7500
+            serial    = LI75_1192
+            height    = 15.0
+        [[[1]]]
+            installed = 2009-10-25 00:30:00
+            removed   = 2010-06-21 00:00:00
+            model     = Li-7500
+            serial    = LI75_0165
+            height    = 15.0
+        [[[2]]]
+            installed = 2010-06-21 00:30:00
+            removed   = 2010-12-22 00:00:00
+            model     = Li-7500
+            serial    = LI75_0576
+            height    = 15.0
+        [[[3]]]
+            installed = 2010-12-22 00:30:00
+            removed   = 2011-05-05 00:00:00
+            model     = Li-7500
+            serial    = LI75_0577
+            height    = 15.0
+        [[[4]]]
+            installed = 2011-05-05 00:30:00
+            removed   = 2012-03-22 00:00:00
+            model     = Li-7500
+            serial    = LI75_0576
+            height    = 15.0
+        [[[5]]]
+            installed = 2012-03-22 00:30:00
+            removed   = 2012-04-10 00:00:00
+            model     = Li-7500
+            serial    = LI75_0165
+            height    = 15.0
+        [[[6]]]
+            installed = 2012-04-10 00:30:00
+            removed   = 2013-09-17 00:00:00
+            model     = Li-7500
+            serial    = LI75_0576
+            height    = 15.0
+        [[[7]]]
+            installed = 2013-09-17 00:30:00
+            removed   = 2014-01-07 00:00:00
+            model     = Li-7500
+            serial    = LI75_1275
+            height    = 15.0
+        [[[8]]]
+            installed = 2014-01-07 00:30:00
+            removed   = 2016-05-17 00:00:00
+            model     = Li-7500
+            serial    = unknown
+            height    = 15.0
+        [[[9]]]
+            installed = 2016-05-17 00:30:00
+            removed   = 2019-12-19 00:00:00
+            model     = Li-7500
+            serial    = LI75_0577
+            height    = 15.0
+        [[[10]]]
+            installed = 2019-12-19 00:30:00
+            removed   =
+            model     = Li-7500RS
+            serial    = LI75RS_3021
+            height    = 15.0
+    [[sonic]]
+        [[[0]]]
+            installed = 2009-10-25 15:00:00
+            removed   =
+            model     = CSAT3
+            serial    = unknown
+            height    = 15.0
+
+[Howard Springs]
+    [[irga]]
+        [[[0]]]
+            installed = 2001-01-01 00:00:00
+            removed   = 2009-01-01 00:00:00
+            model     = Li-7500
+            serial    = unknown
+            height    = 23.0
+        [[[1]]]
+            installed = 2009-01-01 00:30:00
+            removed   = 2010-03-17 00:00:00
+            model     = Li-7500
+            serial    = LI75_0863
+            height    = 23.0
+        [[[2]]]
+            installed = 2010-03-17 00:30:00
+            removed   = 2010-12-03 00:00:00
+            model     = Li-7500
+            serial    = unknown
+            height    = 23.0
+        [[[3]]]
+            installed = 2010-12-03 00:30:00
+            removed   = 2011-06-15 00:00:00
+            model     = Li-7500
+            serial    = LI75_0295
+            height    = 23.0
+        [[[4]]]
+            installed = 2011-06-15 00:30:00
+            removed   = 2012-02-18 00:00:00
+            model     = Li-7500
+            serial    = LI75_1192
+            height    = 23.0
+        [[[5]]]
+            installed = 2012-02-18 00:30:00
+            removed   = 2013-11-21 00:00:00
+            model     = Li-7500
+            serial    = LI75_0863
+            height    = 23.0
+        [[[6]]]
+            installed = 2013-11-21 00:30:00
+            removed   = 2018-11-23 00:00:00
+            model     = Li-7500
+            serial    = LI75_0295
+            height    = 23.0
+        [[[7]]]
+            installed = 2018-11-23 00:30:00
+            removed   = 2025-09-08 00:00:00
+            model     = Li-7500A
+            serial    = LI75A_2424
+            height    = 23.0
+        [[[8]]]
+            installed = 2025-09-08 00:30:00
+            removed   =
+            model     = Li-7500A
+            serial    = LI75A-2168
+            height    = 23.0
+    [[sonic]]
+        [[[0]]]
+            installed = 2001-01-01 00:00:00
+            removed   =
+            model     = CSAT3
+            serial    = unknown
+            height    = 23.0
+
+[Litchfield]
+    [[irga]]
+        [[[0]]]
+            installed = 2015-05-27 00:00:00
+            removed   = 2020-06-04 00:00:00
+            model     = Li-7500A
+            serial    = LI75A-2168
+            height    = 23.0
+        [[[1]]]
+            installed = 2020-06-04 00:30:00
+            removed   = 2024-03-04 00:00:00
+            model     = Li-7500RS
+            serial    = LI75RS_3056
+            height    = 23.0
+        [[[2]]]
+            installed = 2024-03-04 00:30:00
+            removed   = 2025-01-14 00:00:00
+            model     = Li-7500RS
+            serial    = CRAIG MACFARLANE LOAN
+            height    = 23.0
+        [[[3]]]
+            installed = 2025-01-14 00:30:00
+            removed   =
+            model     = Li-7500RS
+            serial    = LI75RS_3056
+            height    = 23.0
+    [[sonic]]
+        [[[0]]]
+            installed = 2015-06-02 13:00:00
+            removed   = 2022-12-31 23:30:00
+            model     = CSAT3
+            serial    = unknown
+            height    = 23.0
+        [[[1]]]
+            installed = 2023-01-01 00:00:00
+            removed   =
+            model     = CSAT3B
+            serial    = unknown
+            height    = 23.0
+
+[Sturt Plains]
+    [[irga]]
+        [[[0]]]
+            installed = 2008-01-01 00:00:00
+            removed   = 2009-10-26 00:00:00
+            model     = Li-7500
+            serial    = unknown
+            height    = 5.0
+        [[[1]]]
+            installed = 2009-10-26 00:30:00
+            removed   = 2010-04-11 00:00:00
+            model     = Li-7500
+            serial    = LI75_0576
+            height    = 5.0
+        [[[2]]]
+            installed = 2010-04-11 00:30:00
+            removed   = 2011-05-25 00:00:00
+            model     = Li-7500
+            serial    = LI75_0863
+            height    = 5.0
+        [[[3]]]
+            installed = 2011-05-25 00:30:00
+            removed   = 2012-05-16 00:00:00
+            model     = Li-7500
+            serial    = LI75_0577
+            height    = 5.0
+        [[[4]]]
+            installed = 2012-05-16 00:30:00
+            removed   = 2012-11-20 00:00:00
+            model     = Li-7500
+            serial    = LI75_1567
+            height    = 5.0
+        [[[5]]]
+            installed = 2012-11-20 00:30:00
+            removed   = 2013-01-08 00:00:00
+            model     = Li-7500
+            serial    = LI75_1192
+            height    = 5.0
+        [[[6]]]
+            installed = 2013-01-08 00:30:00
+            removed   = 2013-03-26 00:00:00
+            model     = Li-7500
+            serial    = LI75_1567
+            height    = 5.0
+        [[[7]]]
+            installed = 2013-03-26 00:30:00
+            removed   = 2014-12-05 00:00:00
+            model     = Li-7500
+            serial    = LI75_1520
+            height    = 5.0
+        [[[8]]]
+            installed = 2014-12-05 00:30:00
+            removed   = 2016-10-05 00:00:00
+            model     = Li-7500
+            serial    = LI75_0863
+            height    = 5.0
+        [[[9]]]
+            installed = 2016-10-05 00:30:00
+            removed   = 2017-06-19 00:00:00
+            model     = Li-7500
+            serial    = LI75_1275
+            height    = 5.0
+        [[[10]]]
+            installed = 2017-06-19 00:30:00
+            removed   = 2018-01-11 00:00:00
+            model     = Li-7500
+            serial    = LI75_0863
+            height    = 5.0
+        [[[11]]]
+            installed = 2018-01-11 00:30:00
+            removed   = 2018-10-18 00:00:00
+            model     = Li-7500A
+            serial    = LI75A_2424
+            height    = 5.0
+        [[[12]]]
+            installed = 2018-10-18 00:30:00
+            removed   =
+            model     = Li-7500RS
+            serial    = LI75RS_3020
+            height    = 5.0
+    [[sonic]]
+        [[[0]]]
+            installed = 2008-01-01 00:00:00
+            removed   =
+            model     = CSAT3
+            serial    = unknown
+            height    = 5.0
