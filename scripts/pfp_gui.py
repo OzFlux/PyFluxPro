@@ -3521,6 +3521,7 @@ class edit_cfg_L3(QtWidgets.QWidget):
     def __init__(self, main_gui):
         super(edit_cfg_L3, self).__init__()
         self.cfg = copy.deepcopy(main_gui.file)
+        self.main_gui = main_gui
         self.tabs = main_gui.tabs
         self.edit_L3_gui()
 
@@ -4275,11 +4276,21 @@ class edit_cfg_L3(QtWidgets.QWidget):
                     self.context_menu.actionBrowseInputFile.setText("Browse...")
                     self.context_menu.addAction(self.context_menu.actionBrowseInputFile)
                     self.context_menu.actionBrowseInputFile.triggered.connect(self.browse_input_file)
+                    if self.selected_file_exists():
+                        self.context_menu.actionOpenInputFile = QtWidgets.QAction(self)
+                        self.context_menu.actionOpenInputFile.setText("Open...")
+                        self.context_menu.addAction(self.context_menu.actionOpenInputFile)
+                        self.context_menu.actionOpenInputFile.triggered.connect(self.open_file)
                 elif key == "out_filename":
                     self.context_menu.actionBrowseOutputFile = QtWidgets.QAction(self)
                     self.context_menu.actionBrowseOutputFile.setText("Browse...")
                     self.context_menu.addAction(self.context_menu.actionBrowseOutputFile)
                     self.context_menu.actionBrowseOutputFile.triggered.connect(self.browse_output_file)
+                    if self.selected_file_exists():
+                        self.context_menu.actionOpenOutputFile = QtWidgets.QAction(self)
+                        self.context_menu.actionOpenOutputFile.setText("Open...")
+                        self.context_menu.addAction(self.context_menu.actionOpenOutputFile)
+                        self.context_menu.actionOpenOutputFile.triggered.connect(self.open_file)
                 else:
                     pass
             elif (str(parent.text()) == "Files") and (selected_item.column() == 0):
@@ -4753,6 +4764,31 @@ class edit_cfg_L3(QtWidgets.QWidget):
         self.cfg = self.get_data_from_model()
         # add an asterisk to the tab text to indicate the tab contents have changed
         self.update_tab_text()
+
+    def open_file(self):
+        self.main_gui.file_open(file_uri=self.selected_file_uri)
+
+    def selected_file_exists(self):
+        ok = False
+        self.selected_file_uri = ""
+        idx = self.view.selectedIndexes()[0]
+        selected_item = idx.model().itemFromIndex(idx)
+        file_name = selected_item.text()
+        files_section = [self.model.item(i)
+                         for i in range(self.model.rowCount())
+                         if self.model.item(i).text() == "Files"]
+        if len(files_section) == 1:
+            files_section = files_section[0]
+            file_path = [files_section.child(i, 1).text()
+                         for i in range(files_section.rowCount())
+                         if files_section.child(i, 0).text() == "file_path"]
+            if len(file_path) == 1:
+                file_path = file_path[0]
+                file_uri = os.path.join(file_path, file_name)
+                if os.path.isfile(file_uri):
+                    self.selected_file_uri = file_uri
+                    ok = True
+        return ok
 
     def remove_daterange(self):
         """ Remove a date range from the ustar_threshold section."""

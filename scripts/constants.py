@@ -61,6 +61,25 @@ instruments = {"sonics": {"CSAT3": {"lwVert": 0.115, "lwHor": 0.058, "lTv": 0.11
                                          "Li-840": {"dIRGA": None, "lIRGA": None},
                                          "Li-850": {"dIRGA": None, "lIRGA": None},
                                          "None": {"dIRGA": None, "lIRGA": None}}}}
+# Hupp et al. (2026) Figure 5 quadratic relative response (beta) surface coefficients
+# for the two optical designs in the open-path LI-7500 family:
+#   beta(T, rho_c) = c0 + cT*T + cr*rho_c + cTT*(T**2) + cTr*(T*rho_c)
+# where T is air temperature [degC] and rho_c is CO2 molar density [mmol/m^3].
+LI7500_SPECTROSCOPIC_COEFFS = {
+    "c0": 1.0041,
+    "cT": 4.18e-4,
+    "cr": -3.60e-4,
+    "cTT": -1.35e-6,
+    "cTr": 1.20e-6,
+}
+
+LI7500RS_SPECTROSCOPIC_COEFFS = {
+    "c0": 1.0068,
+    "cT": 8.95e-4,
+    "cr": -5.10e-4,
+    "cTT": -4.85e-6,
+    "cTr": 2.40e-6,
+}
 # dictionary of site names and time zones
 tz_dict = {"adelaideriver":"Australia/Darwin",
            "alicespringsmulga":"Australia/Darwin",

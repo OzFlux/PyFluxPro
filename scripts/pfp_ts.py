@@ -2,6 +2,7 @@
 import copy
 import datetime
 import inspect
+import json
 import logging
 import os
 # 3d party
@@ -272,19 +273,20 @@ def CalculateFluxes(cf, ds):
         ok_units = ["m.degC/s", "degC.m/s"]
         wT = pfp_utils.GetVariable(ds, "wT")
         if wT["Attr"]["units"] in ok_units:
-            Fhv = RhoCp["Data"]*wT["Data"]
-            attr = {"long_name": "Virtual heat flux", "units": "W/m^2",
+            Fh = RhoCp["Data"]*wT["Data"]
+            attr = {"long_name": "Sensible heat flux", "units": "W/m^2",
                     descr_level: "Rotated to natural wind coordinates",
                     "statistic_type": "average"}
             for item in ["instrument", "height"]:
                 if item in wT["Attr"]:
                     attr[item] = wT["Attr"][item]
-            flag = numpy.where(numpy.ma.getmaskarray(Fhv) == True, ones, zeros)
-            pfp_utils.CreateVariable(ds, {"Label": "Fhv", "Data": Fhv, "Flag": flag, "Attr": attr})
+            flag = numpy.where(numpy.ma.getmaskarray(Fh) == True, ones, zeros)
+            pfp_utils.CreateVariable(ds, {"Label": "Fh", "Data": Fh, "Flag": flag, "Attr": attr})
+            pfp_utils.CreateVariable(ds, {"Label": "Fh_PFP", "Data": Fh, "Flag": flag, "Attr": attr})
         else:
-            logger.error(" CalculateFluxes: Incorrect units for wT, Fhv not calculated")
+            logger.error(" CalculateFluxes: Incorrect units for wT, Fh not calculated")
     else:
-        logger.error("  CalculateFluxes: wT not found, Fhv not calculated")
+        logger.error("  CalculateFluxes: wT not found, Fh not calculated")
     if "wA" in list(ds.root["Variables"].keys()):
         wA = pfp_utils.GetVariable(ds, "wA")
         if wA["Attr"]["units"] == "g/m^2/s":
@@ -298,6 +300,7 @@ def CalculateFluxes(cf, ds):
                     attr[item] = wA["Attr"][item]
             flag = numpy.where(numpy.ma.getmaskarray(Fe) == True, ones, zeros)
             pfp_utils.CreateVariable(ds, {"Label": "Fe", "Data": Fe, "Flag": flag, "Attr": attr})
+            pfp_utils.CreateVariable(ds, {"Label": "Fe_PFP", "Data": Fe, "Flag": flag, "Attr": attr})
         else:
             logger.error(" CalculateFluxes: Incorrect units for wA, Fe not calculated")
     else:
@@ -314,6 +317,7 @@ def CalculateFluxes(cf, ds):
                     attr[item] = wC["Attr"][item]
             flag = numpy.where(numpy.ma.getmaskarray(Fco2) == True, ones, zeros)
             pfp_utils.CreateVariable(ds, {"Label": "Fco2", "Data": Fco2, "Flag": flag, "Attr": attr})
+            pfp_utils.CreateVariable(ds, {"Label": "Fco2_PFP", "Data": Fco2, "Flag": flag, "Attr": attr})
         else:
             logger.error(" CalculateFluxes: Incorrect units for wC, Fco2 not calculated")
     else:
@@ -2152,7 +2156,372 @@ def Fe_WPL(cf, ds):
     pfp_utils.CreateVariable(ds, variable)
     return
 
-def OP_IRGA_SpectroscopicCorrection(cf, ds3):
+def _extract_irga_from_attr(raw_attr):
+    """
+    Extract and validate the IRGA model from a variable's 'instrument' attribute
+    (e.g., 'CSAT3,Li-7500', 'Li-7500RS,CSAT3B', 'IRGASON,IRGASON', or 'Li-7500A')
+    against c.instruments["irgas"]["open_path"] and
+    c.instruments["irgas"]["closed_path"].
+
+    Returns
+    -------
+    irga_type : str
+        Matched canonical IRGA string from c.instruments["irgas"] (or normalized
+        Li-7500* form).
+    is_open_path : bool
+        True if in c.instruments["irgas"]["open_path"], False if in
+        c.instruments["irgas"]["closed_path"].
+
+    Raises
+    ------
+    ValueError
+        If the attribute has > 2 comma-separated items or no recognized IRGA
+        in open_path or closed_path.
+    """
+    open_path_list = c.instruments["irgas"]["open_path"]
+    closed_path_list = c.instruments["irgas"]["closed_path"]
+
+    # Case-insensitive lookup maps preserving canonical names from constants.py
+    open_path_map = {m.strip().upper().replace("_", "-").replace(" ", ""): m for m in open_path_list}
+    closed_path_map = {m.strip().upper().replace("_", "-").replace(" ", ""): m for m in closed_path_list}
+
+    if not raw_attr or not str(raw_attr).strip():
+        raise ValueError("Missing or empty 'instrument' attribute; cannot determine IRGA type.")
+
+    parts = [p.strip() for p in str(raw_attr).split(",") if p.strip()]
+    if len(parts) == 0 or len(parts) > 2:
+        raise ValueError(
+            f"Expected 1 or 2 comma-separated instruments in attribute '{raw_attr}', got {len(parts)}."
+        )
+
+    matched_irgas = []
+    for part in parts:
+        key = part.upper().replace("_", "-").replace(" ", "")
+        if key in open_path_map:
+            matched_irgas.append((open_path_map[key], True))
+        elif key in closed_path_map:
+            matched_irgas.append((closed_path_map[key], False))
+
+    if not matched_irgas:
+        raise ValueError(
+            f"No recognised IRGA found in instrument attribute '{raw_attr}'. "
+            f"Allowed open_path: {open_path_list}; closed_path: {closed_path_list}."
+        )
+
+    # Deduplicate in case of e.g. 'IRGASON,IRGASON'
+    unique_matches = list(dict.fromkeys(matched_irgas))
+    if len(unique_matches) > 1:
+        raise ValueError(
+            f"Multiple distinct IRGAs found in instrument attribute '{raw_attr}': "
+            f"{[m[0] for m in unique_matches]}."
+        )
+
+    return unique_matches[0]
+
+
+def _normalize_li7500_type(raw_model):
+    """
+    Normalize IRGA model strings (e.g., 'LI-7500A', 'li7500a', 'Li-7500 RS')
+    to canonical 'Li-7500', 'Li-7500A', 'Li-7500RS', or 'Li-7500DS'.
+    """
+    if not raw_model:
+        return ""
+    raw_clean = str(raw_model).strip()
+    key = raw_clean.upper().replace("_", "-").replace(" ", "")
+    canonical_map = {
+        "LI-7500": "Li-7500",
+        "LI7500": "Li-7500",
+        "LI-7500A": "Li-7500A",
+        "LI7500A": "Li-7500A",
+        "LI-7500RS": "Li-7500RS",
+        "LI7500RS": "Li-7500RS",
+        "LI-7500DS": "Li-7500DS",
+        "LI7500DS": "Li-7500DS",
+    }
+    return canonical_map.get(key, raw_clean)
+
+
+def _validate_history_model(raw_model):
+    """
+    Validate a model string from irga_history / instrument_history against
+    c.instruments["irgas"]["open_path"] and c.instruments["irgas"]["closed_path"].
+    Raises ValueError if not found in either list.
+    """
+    open_path_list = c.instruments["irgas"]["open_path"]
+    closed_path_list = c.instruments["irgas"]["closed_path"]
+
+    open_path_map = {m.strip().upper().replace("_", "-").replace(" ", ""): m for m in open_path_list}
+    closed_path_map = {m.strip().upper().replace("_", "-").replace(" ", ""): m for m in closed_path_list}
+
+    key = str(raw_model).strip().upper().replace("_", "-").replace(" ", "")
+    if key in open_path_map:
+        return open_path_map[key], True
+    if key in closed_path_map:
+        return closed_path_map[key], False
+
+    raise ValueError(
+        f"Unrecognised IRGA model '{raw_model}' in deployment history. "
+        f"Allowed open_path: {open_path_list}; closed_path: {closed_path_list}."
+    )
+
+
+def _get_irga_types(ds, wC, nRecs):
+    """
+    Resolve the active open-path IRGA type per timestamp from:
+      1. ds.root["Attributes"]["irga_history"] (JSON list of deployment dicts)
+      2. ds.root["Attributes"]["instrument_history"] (JSON dict with "irga" key or list)
+      3. wC["Attr"]["instrument_history"] (JSON list of deployment dicts)
+      4. wC["Attr"].get("instrument") (comma-separated '<sonic>,<irga>' fallback)
+
+    Closed-path IRGAs (in c.instruments["irgas"]["closed_path"]) are left as ''
+    so no spectroscopic correction is applied. Any IRGA not present in either
+    c.instruments["irgas"]["open_path"] or c.instruments["irgas"]["closed_path"]
+    raises a ValueError.
+
+    Returns
+    -------
+    irga_types : numpy.ndarray of str, shape (nRecs,)
+        Normalized open-path IRGA type per record (or '' for closed-path records).
+    """
+    def _parse_dt(dt_str, default_dt):
+        if dt_str is None:
+            return default_dt
+        s = str(dt_str).strip()
+        if not s or s.lower() in ("present", "now", "current", "none", "na", "n/a"):
+            return default_dt
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                return datetime.datetime.strptime(s, fmt)
+            except ValueError:
+                continue
+        raise ValueError(f"Unrecognized timestamp format in irga_history: '{dt_str}'")
+
+    history_list = None
+    source_label = None
+
+    # 1. Primary: global attribute 'irga_history'
+    if "irga_history" in ds.root["Attributes"]:
+        raw_attr = ds.root["Attributes"]["irga_history"]
+        history_list = json.loads(raw_attr) if isinstance(raw_attr, str) else raw_attr
+        source_label = 'ds.root["Attributes"]["irga_history"]'
+    # 1b. Optional future global attribute 'instrument_history'
+    elif "instrument_history" in ds.root["Attributes"]:
+        raw_attr = ds.root["Attributes"]["instrument_history"]
+        parsed = json.loads(raw_attr) if isinstance(raw_attr, str) else raw_attr
+        if isinstance(parsed, dict) and "irga" in parsed:
+            history_list = parsed["irga"]
+        elif isinstance(parsed, list):
+            history_list = parsed
+        source_label = 'ds.root["Attributes"]["instrument_history"]'
+    # 2. Secondary: variable attribute 'instrument_history' on wC
+    elif "instrument_history" in wC["Attr"]:
+        raw_attr = wC["Attr"]["instrument_history"]
+        history_list = json.loads(raw_attr) if isinstance(raw_attr, str) else raw_attr
+        source_label = 'wC["Attr"]["instrument_history"]'
+
+    irga_types = numpy.full(nRecs, "", dtype="<U24")
+
+    if history_list is not None:
+        logger.info("  Using IRGA deployment history from " + source_label)
+        dt_series = pfp_utils.GetVariable(ds, "DateTime")["Data"]
+        for entry in history_list:
+            canonical_model, is_open_path = _validate_history_model(entry.get("model", ""))
+            t_start = _parse_dt(entry.get("installed"), datetime.datetime.min)
+            t_end = _parse_dt(entry.get("removed"), datetime.datetime.max)
+            mask = (dt_series >= t_start) & (dt_series < t_end)
+            if is_open_path:
+                irga_types[mask] = _normalize_li7500_type(canonical_model)
+            else:
+                logger.info(
+                    f"  Closed-path IRGA '{canonical_model}' active for "
+                    f"{int(numpy.sum(mask))} records; spectroscopic correction not required"
+                )
+    else:
+        # 3. Tertiary fallback: comma-separated '<sonic>,<irga>' in wC["Attr"]["instrument"]
+        static_inst = wC["Attr"].get("instrument", "")
+        canonical_model, is_open_path = _extract_irga_from_attr(static_inst)
+        if is_open_path:
+            norm_type = _normalize_li7500_type(canonical_model)
+            logger.info(
+                "  Using open-path IRGA model from wC['Attr']['instrument']: " + norm_type
+            )
+            irga_types[:] = norm_type
+        else:
+            logger.info(
+                "  Closed-path IRGA '"
+                + canonical_model
+                + "' found in wC['Attr']['instrument']; skipping spectroscopic correction"
+            )
+
+    return irga_types
+
+def OP_IRGA_SpectroscopicCorrection(cf, ds3, l3_info, CO2_in="CO2", wC_in="wC", wT_in="wT"):
+    """
+    Apply the Hupp et al. (2026) spectroscopic temperature correction to
+    rotated, frequency-corrected open-path LI-7500 family CO2 kinematic
+    covariance (wC) prior to physical flux calculation and WPL correction:
+
+        w'c'_true = w'c'_meas + mean(c_m) * (d_beta / d_theta) * w'T'
+
+    where quadratic surface coefficients for beta(T, rho_c) are stored in
+    c.LI7500_SPECTROSCOPIC_COEFFS and c.LI7500RS_SPECTROSCOPIC_COEFFS
+    (scripts/constants.py).
+
+    USAGE:
+     pfp_ts.OP_IRGA_SpectroscopicCorrection(cf, ds3, l3_info)
+    INPUT:
+     cf      - control file dictionary
+     ds3     - L3 data structure (after 2D rotation, Massman frequency
+               correction, and wTvtoWT kinematic heat flux conversion)
+     l3_info - L3 processing info dictionary for intermediate series tracking
+    OUTPUT:
+     Overwrites 'wC' in ds3 with the spectroscopically corrected kinematic
+     covariance (mg/m^2/s) and registers 'wC_raw', 'beta_Hupp', and
+     'dbeta_dT_Hupp' in l3_info["RemoveIntermediateSeries"]["not_output"].
+    """
+    logger.info(" Applying Hupp et al. (2026) open-path IRGA spectroscopic correction")
+    descr_level = "description_" + ds3.root["Attributes"]["processing_level"]
+    nRecs = int(ds3.root["Attributes"]["nc_nrecs"])
+    zeros = numpy.zeros(nRecs, dtype=numpy.int32)
+    ones = numpy.ones(nRecs, dtype=numpy.int32)
+
+    # Check required input variables exist
+    for req_var in [wC_in, CO2_in, wT_in, "Ta"]:
+        if req_var not in ds3.root["Variables"]:
+            logger.warning("  " + req_var + " not found in ds3; skipping spectroscopic correction")
+            return
+
+    # Read wC first so we can inspect instrument attributes and preserve wC_raw
+    wC = pfp_utils.GetVariable(ds3, wC_in)
+
+    # Resolve active IRGA types across the record
+    irga_types = _get_irga_types(ds3, wC, nRecs)
+    unique_types = [t for t in numpy.unique(irga_types) if t != ""]
+    if not unique_types:
+        return
+
+    # Map each unique IRGA type to its quadratic coefficient set
+    c0 = numpy.ma.masked_all(nRecs, dtype=float)
+    cT = numpy.ma.masked_all(nRecs, dtype=float)
+    cr = numpy.ma.masked_all(nRecs, dtype=float)
+    cTT = numpy.ma.masked_all(nRecs, dtype=float)
+    cTr = numpy.ma.masked_all(nRecs, dtype=float)
+
+    is_active = numpy.zeros(nRecs, dtype=bool)
+    applied_summary = []
+
+    for irga_type in unique_types:
+        if irga_type in ["Li-7500", "Li-7500A"]:
+            coeffs = c.LI7500_SPECTROSCOPIC_COEFFS
+        elif irga_type in ["Li-7500RS", "Li-7500DS"]:
+            coeffs = c.LI7500RS_SPECTROSCOPIC_COEFFS
+        else:
+            logger.warning(
+                "  Unrecognised or non-open-path IRGA type '"
+                + irga_type
+                + "'; spectroscopic correction not applied for these records"
+            )
+            continue
+
+        mask = irga_types == irga_type
+        c0[mask] = coeffs["c0"]
+        cT[mask] = coeffs["cT"]
+        cr[mask] = coeffs["cr"]
+        cTT[mask] = coeffs["cTT"]
+        cTr[mask] = coeffs["cTr"]
+        is_active |= mask
+        applied_summary.append(f"{int(numpy.sum(mask))} {irga_type}")
+
+    if not numpy.any(is_active):
+        return
+
+    # Enforce consistent units on all input series
+    if wC["Attr"].get("units", "") != "mg/m^2/s":
+        wC = pfp_utils.convert_units_func(ds3, wC, "mg/m^2/s")
+
+    CO2 = pfp_utils.GetVariable(ds3, CO2_in)
+    if CO2["Attr"].get("units", "") != "mg/m^3":
+        CO2 = pfp_utils.convert_units_func(ds3, CO2, "mg/m^3")
+
+    wT = pfp_utils.GetVariable(ds3, wT_in)
+    if wT["Attr"].get("units", "") not in ("m.degC/s", "m.K/s"):
+        wT = pfp_utils.convert_units_func(ds3, wT, "m.degC/s")
+
+    Ta = pfp_utils.GetVariable(ds3, "Ta")
+    if Ta["Attr"].get("units", "") != "degC":
+        Ta = pfp_utils.convert_units_func(ds3, Ta, "degC")
+
+    # Preserve un-corrected wC as wC_raw before overwriting wC
+    wC_raw_attr = copy.deepcopy(wC["Attr"])
+    wC_raw_attr["long_name"] = "Kinematic CO2 flux prior to spectroscopic correction"
+    pfp_utils.CreateVariable(
+        ds3,
+        {"Label": "wC_raw", "Data": wC["Data"].copy(), "Flag": wC["Flag"].copy(), "Attr": wC_raw_attr},
+    )
+
+    # Convert CO2 mass density (mg/m^3) to molar density (mmol/m^3) for Fig. 5 polynomial
+    rho_c_mmol = CO2["Data"] / (c.Mco2 * 1000)
+    T_data = Ta["Data"]
+
+    # Evaluate dimensionless relative response beta and partial derivative d(beta)/dT (1/degC)
+    beta_Hupp = c0 + cT * T_data + cr * rho_c_mmol + cTT * (T_data ** 2) + cTr * (T_data * rho_c_mmol)
+    dbeta_dT_Hupp = cT + 2.0 * cTT * T_data + cTr * rho_c_mmol
+
+    # Equation 5 correction in kinematic mass-flux units:
+    #   delta_wC [mg/m^2/s] = CO2 [mg/m^3] * dbeta_dT [1/degC] * wT [m.degC/s]
+    delta_wC = CO2["Data"] * dbeta_dT_Hupp * wT["Data"]
+
+    # Apply correction only on records with an active supported sensor
+    wC_corr = wC["Data"].copy()
+    valid_corr = is_active & (~numpy.ma.getmaskarray(delta_wC)) & (~numpy.ma.getmaskarray(wC["Data"]))
+    wC_corr[valid_corr] = wC["Data"][valid_corr] + delta_wC[valid_corr]
+
+    # Flag records where wC was valid on a supported IRGA but correction inputs were missing
+    wC_flag = wC["Flag"].copy()
+    missing_corr_inputs = is_active & (~numpy.ma.getmaskarray(wC["Data"])) & numpy.ma.getmaskarray(delta_wC)
+    wC_corr = numpy.ma.masked_where(missing_corr_inputs | numpy.ma.getmaskarray(wC_corr), wC_corr)
+    wC_flag[missing_corr_inputs] = 21
+
+    # Write corrected wC back to ds3
+    wC_attr = copy.deepcopy(wC["Attr"])
+    wC_attr["spectroscopic_correction"] = "Hupp et al. (2026) Fig. 5"
+    pfp_utils.append_to_attribute(wC_attr, {descr_level: "f{irga_type} spectroscopic correction applied"})
+    pfp_utils.CreateVariable(
+        ds3,
+        {"Label": wC_in, "Data": wC_corr, "Flag": wC_flag, "Attr": wC_attr},
+    )
+
+    # Write diagnostic series beta_Hupp and dbeta_dT_Hupp
+    beta_flag = numpy.where(numpy.ma.getmaskarray(beta_Hupp), ones, zeros)
+    beta_attr = {
+        "long_name": "IRGA relative response factor (Hupp et al., 2026)",
+        "units": "1",
+        "statistic_type": "average",
+    }
+    pfp_utils.CreateVariable(
+        ds3,
+        {"Label": "beta_Hupp", "Data": beta_Hupp, "Flag": beta_flag, "Attr": beta_attr},
+    )
+
+    dbeta_flag = numpy.where(numpy.ma.getmaskarray(dbeta_dT_Hupp), ones, zeros)
+    dbeta_attr = {
+        "long_name": "IRGA relative response temperature derivative (Hupp et al., 2026)",
+        "units": "1/degC",
+        "statistic_type": "average",
+    }
+    pfp_utils.CreateVariable(
+        ds3,
+        {"Label": "dbeta_dT_Hupp", "Data": dbeta_dT_Hupp, "Flag": dbeta_flag, "Attr": dbeta_attr},
+    )
+
+    # Register intermediate variables for removal unless KeepIntermediateSeries is True
+    if "RemoveIntermediateSeries" not in l3_info:
+        l3_info["RemoveIntermediateSeries"] = {}
+    if "not_output" not in l3_info["RemoveIntermediateSeries"]:
+        l3_info["RemoveIntermediateSeries"]["not_output"] = []
+    for diag_var in ["wC_raw", "beta_Hupp", "dbeta_dT_Hupp"]:
+        if diag_var not in l3_info["RemoveIntermediateSeries"]["not_output"]:
+            l3_info["RemoveIntermediateSeries"]["not_output"].append(diag_var)
     return
 
 def wTv_to_wT(cf, ds, Tv_in="Tv_SONIC_Av", wTv_in="wT"):
@@ -2163,7 +2532,7 @@ def wTv_to_wT(cf, ds, Tv_in="Tv_SONIC_Av", wTv_in="wT"):
      pfp_ts.wTv_to_wT(cf, ds)
     INPUT:
      All inputs are read from the data structure:
-       - wTv_in (default 'wTv', or 'wT' if overwriting raw sonic covariance): m.K/s
+       - wTv_in (default 'wTv', or 'wT' if overwriting raw sonic covariance): m.degC/s
        - Tv_in (default 'Tv_SONIC_Av'): degC
        - wA: rotated, frequency-corrected water vapour covariance, g/m^2/s
        - SH: specific humidity, kg/kg
@@ -2193,7 +2562,7 @@ def wTv_to_wT(cf, ds, Tv_in="Tv_SONIC_Av", wTv_in="wT"):
     # put the calculated kinematic sensible heat flux into the data structure
     attr = {
         "long_name": "Kinematic sensible heat flux",
-        "units": "m.K/s",
+        "units": wTv["Attr"]["units"],
         "statistic_type": "average",
     }
     for item in ["instrument", "height"]:

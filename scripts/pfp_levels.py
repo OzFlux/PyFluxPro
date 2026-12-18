@@ -143,7 +143,7 @@ def l3qc(cf, ds2):
         # convert sonic virtual heat flux to sensible heat flux
         pfp_ts.wTv_to_wT(cf, ds3)
         # apply the spectroscopic correction for open path IRGAs
-        pfp_ts.OP_IRGA_SpectroscopicCorrection(cf, ds3)
+        pfp_ts.OP_IRGA_SpectroscopicCorrection(cf, ds3, l3_info)
         # calculate the fluxes
         pfp_ts.CalculateFluxes(cf, ds3)
         # correct the H2O & CO2 flux due to effects of flux on density measurements
