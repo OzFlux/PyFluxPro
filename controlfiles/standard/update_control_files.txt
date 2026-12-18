@@ -102,7 +102,8 @@ xlDateTime,Year"""
     [[include]]
         include = """AH,crs,CO2,DateTime,EC_,Fa,Fco2,Fe,Fg,Fh,Fld,Flu,Fm,
 Fn,Fsd,Fsu,H2O,latitude,longitude,L,PAR,Precip,ps,RH,SH,SHD,Sws,time,
-Ta,Ts,ustar,U_,V_,VP,VPD,W_,Wd,Ws"""
+Ta,Ts,ustar,U_,Ux_,UxA,UxC,UxT,UxUy,UxUz,Uy_,UyA,UyC,UyT,UyUz,Uz_,UzA,UzC,UzT,
+V_,VP,VPD,W_,Wd,Ws"""
     # exact renames section
     [[rename_exact]]
         AGC_7500 = AGC_IRGA
