@@ -643,7 +643,11 @@ def L6_summary_plotcumulative(ds_summary, l6_info):
         pylab.xticks(xlabel_posn, xlabels)
         plt.xlabel("Month")
         plt.ylabel(cdyv["NEE"+item]["Attr"]["units"])
-        plt.legend(loc='lower left',prop={'size':8})
+        ncols = round(len(cumulative_years)/10)
+        remainder = len(cumulative_years) * 10
+        if remainder != 0:
+            ncols = ncols + 1
+        plt.legend(loc='lower left',prop={'size':6}, ncols=ncols)
 
         plt.subplot(222)
         plt.title("GPP: "+item.replace("_",""),fontsize=12)
@@ -658,7 +662,7 @@ def L6_summary_plotcumulative(ds_summary, l6_info):
         pylab.xticks(xlabel_posn, xlabels)
         plt.xlabel("Month")
         plt.ylabel(cdyv["GPP"+item]["Attr"]["units"])
-        plt.legend(loc='lower right',prop={'size':8})
+        plt.legend(loc='upper left',prop={'size':6}, ncols=ncols)
 
         plt.subplot(223)
         plt.title("ER: "+item.replace("_",""),fontsize=12)
@@ -673,7 +677,7 @@ def L6_summary_plotcumulative(ds_summary, l6_info):
         pylab.xticks(xlabel_posn, xlabels)
         plt.xlabel("Month")
         plt.ylabel(cdyv["ER"+item]["Attr"]["units"])
-        plt.legend(loc='lower right',prop={'size':8})
+        plt.legend(loc='upper left',prop={'size':6}, ncols=ncols)
 
         plt.subplot(224)
         plt.title("ET & Precip",fontsize=12)
@@ -695,7 +699,7 @@ def L6_summary_plotcumulative(ds_summary, l6_info):
         pylab.xticks(xlabel_posn, xlabels)
         plt.xlabel("Month")
         plt.ylabel(ylabel)
-        plt.legend(loc='upper left',prop={'size':8})
+        plt.legend(loc='upper left',prop={'size':6}, ncols=ncols)
         plt.tight_layout(rect=[0, 0, 1, 0.98])
         # save a hard copy of the plot
         plot_path = pfp_utils.get_keyvaluefromcf(l6_info, ["Files"], "plot_path", default="plots/")
